@@ -1,0 +1,17 @@
+{
+  "name": "neon-arena",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Neon Arena — online multiplayer game with WebSocket",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  }
+}
