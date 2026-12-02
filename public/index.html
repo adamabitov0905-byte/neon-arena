@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon Arena — онлайн</title>
+<style>
+  :root { --bg:#06060e; --neon:#7c5cff; --cyan:#22d3ee; --pink:#ff3d81; --text:#e9e9f5; --muted:#8f8fb0; }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    min-height:100vh;background:radial-gradient(900px 500px at 20% -10%,rgba(124,92,255,.22),transparent 60%),
+    radial-gradient(700px 400px at 90% 10%,rgba(34,211,238,.14),transparent 60%),var(--bg);
+    color:var(--text);font-family:"Segoe UI",system-ui,-apple-system,sans-serif;
+    display:flex;flex-direction:column;align-items:center;padding:20px 14px 34px;
+  }
+  h1{
+    margin:0 0 4px;font-size:clamp(22px,4vw,34px);letter-spacing:.14em;text-transform:uppercase;
+    background:linear-gradient(92deg,var(--cyan),var(--neon) 50%,var(--pink));
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .sub{color:var(--muted);font-size:13px;margin-bottom:14px;text-align:center}
+  .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:center;margin-bottom:12px}
+  input{
+    padding:9px 12px;border-radius:10px;border:1px solid rgba(120,90,255,.3);
+    background:rgba(10,10,22,.8);color:var(--text);outline:none;font-size:14px;width:170px;
+  }
+  button{
+    padding:9px 16px;border-radius:10px;border:0;cursor:pointer;font-weight:700;
+    background:linear-gradient(120deg,var(--cyan),var(--neon));color:#0b0b16;
+  }
+  canvas{
+    border-radius:16px;border:1px solid rgba(120,90,255,.3);background:#080814;
+    box-shadow:0 18px 60px rgba(0,0,0,.5);touch-action:none;max-width:100%;height:auto;
+  }
+  .wrap{position:relative;max-width:100%}
+  #hud{
+    position:absolute;top:10px;left:12px;right:12px;display:flex;justify-content:space-between;
+    font-size:13px;color:var(--muted);pointer-events:none;
+  }
+  #hud b{color:var(--cyan)}
+  #status{margin-top:12px;font-size:13px;color:var(--muted);min-height:18px;text-align:center}
+</style>
+</head>
+<body>
+  <h1>Neon Arena</h1>
+  <div class="sub">Онлайн: двигай мышью или пальцем, собирай кристаллы быстрее других</div>
+  <div class="bar">
+    <input id="name" maxlength="14" placeholder="Твоё имя">
+    <input id="room" maxlength="16" placeholder="Комната" value="lobby">
+    <button id="join">Войти в игру</button>
+  </div>
+  <div class="wrap">
+    <canvas id="cv" width="960" height="600"></canvas>
+    <div id="hud"><span>Игроков: <b id="cnt">0</b></span><span>Счёт: <b id="sc">0</b></span></div>
+  </div>
+  <div id="status">Введи имя и нажми «Войти в игру».</div>
+
+<script>
+(function(){
+  var cv = document.getElementById("cv");
+  var ctx = cv.getContext("2d");
+  var W = 960, H = 600;
+  var nameEl = document.getElementById("name");
+  var roomEl = document.getElementById("room");
+  var joinBtn = document.getElementById("join");
+  var cntEl = document.getElementById("cnt");
+  var scEl = document.getElementById("sc");
+  var statusEl = document.getElementById("status");
+
+  var ws = null, me = null, players = [], coins = [], running = false;
+
+  function setStatus(t){ statusEl.textContent = t; }
+
+  function join(){
+    if (ws) { try { ws.close(); } catch(e){} ws = null; }
+    var name = (nameEl.value || "Игрок").trim().slice(0,14) || "Игрок";
+    var room = (roomEl.value || "lobby").trim().replace(/[^a-zA-Z0-9_-]/g,"").slice(0,16) || "lobby";
+    var proto = location.protocol === "https:" ? "wss:" : "ws:";
+    var url = proto + "//" + location.host + "/ws?room=" + encodeURIComponent(room) + "&name=" + encodeURIComponent(name);
+    setStatus("Подключаюсь к комнате «" + room + "»…");
+    ws = new WebSocket(url);
+    ws.addEventListener("open", function(){ running = true; joinBtn.textContent = "Сменить комнату"; setStatus("В игре. Комната: " + room); });
+    ws.addEventListener("message", function(ev){
+      var m; try { m = JSON.parse(ev.data); } catch(e){ return; }
+      if (m.type === "init") { me = m.you; }
+      if (m.type === "state") {
+        players = m.players || [];
+        coins = m.coins || [];
+        cntEl.textContent = String(players.length);
+        for (var i=0;i<players.length;i++) if (players[i].id === me) scEl.textContent = String(players[i].score);
+      }
+    });
+    ws.addEventListener("close", function(){ running = false; setStatus("Соединение закрыто. Нажми «Войти в игру» снова."); });
+    ws.addEventListener("error", function(){ setStatus("Ошибка соединения."); });
+  }
+
+  joinBtn.addEventListener("click", join);
+
+  function toArena(ev){
+    var r = cv.getBoundingClientRect();
+    var x = (ev.clientX - r.left) * (W / r.width);
+    var y = (ev.clientY - r.top) * (H / r.height);
+    return { x: Math.max(16, Math.min(W-16, x)), y: Math.max(16, Math.min(H-16, y)) };
+  }
+
+  var lastSend = 0;
+  function pointer(ev){
+    if (!running || !ws || ws.readyState !== 1) return;
+    var p = toArena(ev);
+    var now = Date.now();
+    if (now - lastSend < 45) return;
+    lastSend = now;
+    ws.send(JSON.stringify({ type: "move", x: p.x, y: p.y }));
+  }
+  cv.addEventListener("pointermove", pointer);
+  cv.addEventListener("pointerdown", pointer);
+
+  function drawPlayer(p, isMe){
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 16, 0, Math.PI*2);
+    ctx.fillStyle = p.color || "#22d3ee";
+    ctx.shadowColor = p.color || "#22d3ee";
+    ctx.shadowBlur = 22;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = isMe ? 3 : 1;
+    ctx.strokeStyle = isMe ? "#ffffff" : "rgba(255,255,255,.25)";
+    ctx.stroke();
+    ctx.font = "12px Segoe UI, sans-serif";
+    ctx.fillStyle = "#cfd8e3";
+    ctx.textAlign = "center";
+    ctx.fillText(p.name + " · " + p.score, p.x, p.y - 24);
+  }
+
+  function drawCoin(c){
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.rotate(Math.PI/4);
+    ctx.fillStyle = "#ffd166";
+    ctx.shadowColor = "#ffd166";
+    ctx.shadowBlur = 16;
+    ctx.fillRect(-7,-7,14,14);
+    ctx.restore();
+    ctx.shadowBlur = 0;
+  }
+
+  function drawLocal(){
+    ctx.clearRect(0,0,W,H);
+    ctx.fillStyle = "#080814";
+    ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle = "rgba(124,92,255,.12)";
+    ctx.lineWidth = 1;
+    for (var x=0;x<W;x+=48){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+    for (var y=0;y<H;y+=48){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+    if (!running) {
+      ctx.fillStyle = "rgba(233,233,245,.75)";
+      ctx.font = "16px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("Нажми «Войти в игру», чтобы подключиться", W/2, H/2);
+    }
+  }
+
+  function render(){
+    drawLocal();
+    for (var i=0;i<coins.length;i++) drawCoin(coins[i]);
+    for (var j=0;j<players.length;j++) drawPlayer(players[j], players[j].id === me);
+    requestAnimationFrame(render);
+  }
+  render();
+})();
+</script>
+</body>
+</html>
